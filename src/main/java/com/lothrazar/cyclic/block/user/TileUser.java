@@ -106,7 +106,6 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
       var cooldowns = fakePlayer.get().getCooldowns();
       TileBlockEntityCyclic.tryEquipItem(inventoryCap, fakePlayer, 0, InteractionHand.MAIN_HAND);
       var item = fakePlayer.get().getItemInHand(InteractionHand.MAIN_HAND).getItem();
-      var oldItem = item.asItem();
       if (cooldowns.isOnCooldown(item)) {
         cooldowns.removeCooldown(item);
       }
@@ -124,7 +123,7 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
           TileBlockEntityCyclic.interactUseOnBlock(fakePlayer, level, target, InteractionHand.MAIN_HAND, null);
         }
       }
-      boolean mainhandChanged = oldItem != userSlots.getStackInSlot(0).getItem();
+      boolean mainhandChanged = item != fakePlayer.get().getMainHandItem().getItem();
       if (mainhandChanged) {
         this.depositOutputMainhand();
       }
