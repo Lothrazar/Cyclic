@@ -47,11 +47,46 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
     REDSTONE, TIMER, TIMERDEL, RENDER, INTERACTTYPE, ENTITIES;
   }
 
-  ItemStackHandler userSlots = new ItemStackHandler(1);
+  private boolean returnedItem;
+  final ItemStackHandler userSlots = new ItemStackHandler(1) {
+
+    @Override
+    public void setStackInSlot(int slot, ItemStack stack) {
+      returnedItem = false;
+      super.setStackInSlot(slot, stack);
+    }
+
+    @Override
+    protected void onContentsChanged(int slot) {
+      if (getStackInSlot(slot).isEmpty()) {
+        returnedItem = false;
+      }
+      setChanged();
+    }
+  };
   ItemStackHandler outputSlots = new ItemStackHandler(4);
   CustomEnergyStorage energy = new CustomEnergyStorage(MAX, MAX / 4);
   private final LazyOptional<IEnergyStorage> energyCap = LazyOptional.of(() -> energy);
-  private final ItemStackHandlerWrapper inventory = new ItemStackHandlerWrapper(userSlots, outputSlots);
+  private final ItemStackHandlerWrapper inventory = new ItemStackHandlerWrapper(userSlots, outputSlots) {
+
+    @Override
+    public ItemStack extractItem(int slot, int amount, boolean simulate) {
+      if (slot == 0 && hasReturnedItem()) {
+        return userSlots.extractItem(slot, amount, simulate);
+      }
+      return super.extractItem(slot, amount, simulate);
+    }
+
+    @Override
+    public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
+      return slot == 0 && hasReturnedItem() ? stack : super.insertItem(slot, stack, simulate);
+    }
+
+    @Override
+    public boolean isItemValid(int slot, ItemStack stack) {
+      return !(slot == 0 && hasReturnedItem()) && super.isItemValid(slot, stack);
+    }
+  };
   private final LazyOptional<IItemHandler> inventoryCap = LazyOptional.of(() -> inventory);
   private WeakReference<FakePlayer> fakePlayer;
   private int timerDelay = 20;
@@ -61,6 +96,10 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
   public TileUser(BlockPos pos, BlockState state) {
     super(TileRegistry.USER.get(), pos, state);
     this.needsRedstone = 1;
+  }
+
+  boolean hasReturnedItem() {
+    return returnedItem && !userSlots.getStackInSlot(0).isEmpty();
   }
 
   public static void serverTick(Level level, BlockPos blockPos, BlockState blockState, TileUser e) {
@@ -86,6 +125,12 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
     }
     //timer is zero so trigger
     timer = timerDelay;
+    if (hasReturnedItem()) {
+      if (fakePlayer != null && fakePlayer.get() != null) {
+        tryDumpFakePlayerInvo(fakePlayer, outputSlots, false);
+      }
+      return;
+    }
     if (fakePlayer == null) {
       fakePlayer = setupBeforeTrigger((ServerLevel) level, "user");
     }
@@ -106,7 +151,6 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
       var cooldowns = fakePlayer.get().getCooldowns();
       TileBlockEntityCyclic.tryEquipItem(inventoryCap, fakePlayer, 0, InteractionHand.MAIN_HAND);
       var item = fakePlayer.get().getItemInHand(InteractionHand.MAIN_HAND).getItem();
-      var oldItem = item.asItem();
       if (cooldowns.isOnCooldown(item)) {
         cooldowns.removeCooldown(item);
       }
@@ -124,29 +168,17 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
           TileBlockEntityCyclic.interactUseOnBlock(fakePlayer, level, target, InteractionHand.MAIN_HAND, null);
         }
       }
-      boolean mainhandChanged = oldItem != userSlots.getStackInSlot(0).getItem();
-      if (mainhandChanged) {
-        this.depositOutputMainhand();
-      }
+      var result = fakePlayer.get().getMainHandItem();
+      boolean mainhandChanged = !result.isEmpty() && item != result.getItem();
       TileBlockEntityCyclic.syncEquippedItem(this.userSlots, fakePlayer, 0, InteractionHand.MAIN_HAND);
+      // Keep one stack in the GUI slot and grant extraction only after use.
+      returnedItem = mainhandChanged;
     }
     catch (Exception e) {
       ModCyclic.LOGGER.error("User action item error", e);
     }
     final boolean dropItemsOnGround = false;
     tryDumpFakePlayerInvo(fakePlayer, this.outputSlots, dropItemsOnGround);
-  }
-
-  private void depositOutputMainhand() {
-    var usedItem = fakePlayer.get().getItemInHand(InteractionHand.MAIN_HAND);
-    for (int slotId = 0; slotId < outputSlots.getSlots(); slotId++) {
-      if (!usedItem.isEmpty()) {
-        if (outputSlots.insertItem(slotId, usedItem.copy(), true).isEmpty()) {
-          usedItem = outputSlots.insertItem(slotId, usedItem.copy(), false);
-          TileBlockEntityCyclic.tryEquipItem(usedItem, fakePlayer, InteractionHand.MAIN_HAND);
-        }
-      }
-    }
   }
 
   private void interactEntities(BlockPos target) {
@@ -240,6 +272,7 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
     timerDelay = tag.getInt("delay");
     energy.deserializeNBT(tag.getCompound(NBTENERGY));
     userSlots.deserializeNBT(tag.getCompound(NBTINV));
+    returnedItem = tag.getBoolean("returnedItem");
     doHitBreak = tag.getBoolean("doBreakBlock");
     entities = tag.getBoolean("entities");
     super.load(tag);
@@ -250,6 +283,7 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
     tag.putInt("delay", timerDelay);
     tag.put(NBTENERGY, energy.serializeNBT());
     tag.put(NBTINV, userSlots.serializeNBT());
+    tag.putBoolean("returnedItem", hasReturnedItem());
     tag.putBoolean("doBreakBlock", doHitBreak);
     tag.putBoolean("entities", entities);
     super.saveAdditional(tag);
@@ -272,11 +306,11 @@ public class TileUser extends TileBlockEntityCyclic implements MenuProvider, Wor
 
   @Override
   public boolean canPlaceItemThroughFace(int i, ItemStack itemStack, @Nullable Direction direction) {
-    return inventory.canPlaceItemThroughFace(i, itemStack, direction);
+    return !(i == 0 && hasReturnedItem()) && inventory.canPlaceItemThroughFace(i, itemStack, direction);
   }
 
   @Override
   public boolean canTakeItemThroughFace(int i, ItemStack itemStack, Direction direction) {
-    return inventory.canTakeItemThroughFace(i, itemStack, direction);
+    return (i == 0 && hasReturnedItem()) || inventory.canTakeItemThroughFace(i, itemStack, direction);
   }
 }

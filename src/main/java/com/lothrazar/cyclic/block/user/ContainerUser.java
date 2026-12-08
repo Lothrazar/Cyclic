@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.items.SlotItemHandler;
 
@@ -21,6 +22,21 @@ public class ContainerUser extends ContainerBase {
     this.playerInventory = playerInventory;
     this.endInv = tile.userSlots.getSlots();
     addSlot(new SlotItemHandler(tile.userSlots, 0, 151, 53) {
+
+      @Override
+      public boolean mayPlace(ItemStack stack) {
+        return !tile.hasReturnedItem() && super.mayPlace(stack);
+      }
+
+      @Override
+      public int getMaxStackSize() {
+        return tile.hasReturnedItem() ? getItem().getCount() : super.getMaxStackSize();
+      }
+
+      @Override
+      public int getMaxStackSize(ItemStack stack) {
+        return tile.hasReturnedItem() ? getItem().getCount() : super.getMaxStackSize(stack);
+      }
 
       @Override
       public void setChanged() {
